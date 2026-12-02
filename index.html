@@ -1,0 +1,434 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Квестовые персонажи</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Unbounded:wght@500;600&family=Manrope:wght@400;500;600;700&display=swap">
+<style>
+/* Layout: in-game conversation panel drawn at 1120x620 and scaled to the screen.
+   Left: NPC dossier with story progress. Right: tabs «Разговор» (chat transcript + questions)
+   and «Задания» (story chain + selected quest). Markers follow the game convention: «!» = can take, «?» = can hand in. */
+:root {
+  color-scheme: dark;
+  --ink: #080a14;
+  --paper: #11142a;
+  --card: #171b35;
+  --card-2: #1e2343;
+  --line: #2a3054;
+  --fg: #eceefa;
+  --muted: #9ba1c6;
+  --faint: #636a93;
+  --gold: #f3b04f;           /* accent and «!» — задание доступно */
+  --gold-ink: #2a1904;
+  --gold-soft: rgba(243,176,79,.14);
+  --teal: #45d3a8;           /* «?» — можно сдать */
+  --teal-soft: rgba(69,211,168,.14);
+  --violet: #a58cff;         /* в процессе */
+  --violet-soft: rgba(165,140,255,.15);
+  --red: #ef6b6b;
+  --font-display: "Unbounded", "Segoe UI", Tahoma, sans-serif;
+  --font-body: "Manrope", "Segoe UI", Tahoma, sans-serif;
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html, body { margin: 0; height: 100%; overflow: hidden; }
+body { background: rgba(4, 6, 14, .55); color: var(--fg); font: 14px/1.5 var(--font-body); user-select: none;
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
+body.preview { background: radial-gradient(1000px 520px at 30% 0%, #1d2350 0%, #070912 70%); }
+button { font: inherit; color: inherit; cursor: pointer; }
+:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
+@media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
+
+.demo { position: absolute; top: 10px; left: 50%; transform: translateX(-50%); display: flex; gap: 8px; align-items: center; color: var(--muted); font-size: 12px; z-index: 3; flex-wrap: wrap; justify-content: center; }
+.demo button { background: var(--paper); border: 1px solid var(--line); padding: 5px 12px; border-radius: 999px; }
+.demo button[aria-pressed="true"] { border-color: var(--gold); color: var(--gold); }
+
+.panel { position: absolute; left: 50%; top: 50%; width: 1120px; height: 620px; transform-origin: 50% 50%;
+  background: var(--paper); border: 1px solid var(--line); border-radius: 20px; overflow: hidden;
+  box-shadow: 0 40px 110px rgba(0,0,0,.6); display: grid; grid-template-columns: 310px minmax(0,1fr); }
+
+/* ---------- NPC dossier ---------- */
+.npc { position: relative; padding: 26px 24px; display: flex; flex-direction: column; gap: 18px; border-right: 1px solid var(--line);
+  background: radial-gradient(420px 300px at 50% -40px, rgba(243,176,79,.16), transparent 70%), linear-gradient(180deg, #151935, var(--paper)); }
+.avatar { width: 112px; height: 112px; border-radius: 50%; display: grid; place-items: center; position: relative;
+  background: conic-gradient(from 200deg, var(--gold), #f37a4f, var(--violet), var(--gold)); padding: 3px; }
+.avatar span { width: 100%; height: 100%; border-radius: 50%; background: radial-gradient(circle at 35% 30%, #2a3060, #12152b 70%);
+  display: grid; place-items: center; font: 600 42px/1 var(--font-display); color: var(--fg); }
+.avatar .mark { position: absolute; right: -2px; top: 4px; width: 32px; height: 32px; border-radius: 50%; background: var(--gold); color: var(--gold-ink);
+  font: 600 18px/32px var(--font-display); text-align: center; box-shadow: 0 0 0 4px var(--paper); animation: bob 2.4s ease-in-out infinite; }
+.avatar .mark.q { background: var(--teal); }
+@keyframes bob { 50% { transform: translateY(-4px); } }
+.npc h1 { margin: 0; font: 600 26px/1.15 var(--font-display); letter-spacing: .01em; }
+.role { display: inline-flex; align-self: flex-start; gap: 6px; align-items: center; padding: 4px 11px; border-radius: 999px; background: var(--gold-soft); color: var(--gold); font-weight: 700; font-size: 12px; }
+.where { color: var(--muted); font-size: 13px; display: flex; gap: 8px; align-items: flex-start; }
+.where svg { flex: none; margin-top: 3px; }
+.story { margin-top: auto; padding: 14px; background: var(--card); border: 1px solid var(--line); border-radius: 14px; display: grid; gap: 10px; }
+.story .k { color: var(--faint); font-size: 11px; text-transform: uppercase; letter-spacing: .08em; font-weight: 700; }
+.story .v { font: 600 18px/1 var(--font-display); }
+.story .v small { font: 600 13px var(--font-body); color: var(--muted); }
+.segs { display: flex; gap: 4px; }
+.segs i { flex: 1; height: 6px; border-radius: 3px; background: var(--card-2); }
+.segs i.done { background: var(--gold); }
+.segs i.go { background: var(--violet); }
+.hint { color: var(--faint); font-size: 12px; }
+
+/* ---------- main ---------- */
+.main { display: grid; grid-template-rows: auto minmax(0,1fr); min-width: 0; }
+.top { display: flex; align-items: center; gap: 10px; padding: 16px 20px; border-bottom: 1px solid var(--line); }
+.tab { border: 1px solid transparent; background: none; border-radius: 12px; padding: 9px 16px; color: var(--muted); font-weight: 700; display: inline-flex; gap: 8px; align-items: center; }
+.tab[aria-selected="true"] { background: var(--card); border-color: var(--line); color: var(--fg); }
+.badge { min-width: 22px; height: 22px; border-radius: 11px; padding: 0 7px; font-size: 12px; display: inline-grid; place-items: center; background: var(--gold); color: var(--gold-ink); }
+.badge.q { background: var(--teal); }
+.x { margin-left: auto; border: 1px solid var(--line); background: var(--card); border-radius: 12px; height: 38px; padding: 0 14px; display: inline-flex; gap: 8px; align-items: center; color: var(--muted); font-weight: 600; }
+.x:hover { color: var(--fg); border-color: var(--red); }
+.x kbd { font: 600 11px var(--font-body); border: 1px solid var(--line); border-radius: 5px; padding: 1px 5px; }
+
+/* talk */
+.talk { display: grid; grid-template-rows: minmax(0,1fr) auto; min-height: 0; }
+.log { overflow-y: auto; padding: 22px 26px; display: flex; flex-direction: column; gap: 12px; scrollbar-width: thin; scrollbar-color: var(--line) transparent; }
+.msg { max-width: 76%; padding: 12px 16px; border-radius: 16px; line-height: 1.55; white-space: pre-line; }
+.msg.npc-say { align-self: flex-start; background: var(--card); border: 1px solid var(--line); border-top-left-radius: 4px; }
+.msg.npc-say b { display: block; color: var(--gold); font-size: 12px; margin-bottom: 3px; letter-spacing: .03em; }
+.msg.me { align-self: flex-end; background: var(--gold-soft); border: 1px solid rgba(243,176,79,.3); border-top-right-radius: 4px; color: #f9dcb1; }
+.typing::after { content: "▍"; color: var(--gold); animation: blink 1s steps(1) infinite; }
+@keyframes blink { 50% { opacity: 0; } }
+.asks { border-top: 1px solid var(--line); padding: 14px 20px 18px; display: grid; gap: 10px; background: linear-gradient(180deg, transparent, rgba(8,10,20,.35)); }
+.asks .k { color: var(--faint); font-size: 11px; text-transform: uppercase; letter-spacing: .08em; font-weight: 700; }
+.qgrid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.ask { text-align: left; background: var(--card); border: 1px solid var(--line); border-radius: 11px; padding: 9px 13px; color: var(--fg); font-weight: 600; font-size: 13px; display: flex; gap: 9px; align-items: center; }
+.ask::before { content: "›"; color: var(--gold); font-weight: 700; }
+.ask:hover { border-color: var(--gold); background: var(--card-2); }
+.ask.used { color: var(--muted); }
+.ask.go-quests { border-color: rgba(243,176,79,.45); color: var(--gold); }
+
+/* quests */
+.quests { display: grid; grid-template-columns: 330px minmax(0,1fr); min-height: 0; }
+.chain { border-right: 1px solid var(--line); overflow-y: auto; padding: 16px 14px; display: grid; align-content: start; gap: 6px; scrollbar-width: thin; scrollbar-color: var(--line) transparent; }
+.qi { display: grid; grid-template-columns: 30px minmax(0,1fr) auto; gap: 11px; align-items: center; text-align: left; padding: 10px 11px; border-radius: 12px; border: 1px solid transparent; background: none; position: relative; }
+.qi:hover { background: var(--card); }
+.qi[aria-current="true"] { background: var(--card-2); border-color: var(--line); }
+.qi .n { width: 30px; height: 30px; border-radius: 50%; display: grid; place-items: center; font: 600 13px var(--font-display); border: 1px solid var(--line); color: var(--muted); background: var(--paper); position: relative; z-index: 1; }
+.qi:not(:last-child) .n::after { content: ""; position: absolute; top: 31px; left: 14px; width: 1px; height: 24px; background: var(--line); }
+.qi .t { font-weight: 700; font-size: 13.5px; line-height: 1.3; min-width: 0; }
+.qi .s { display: block; font-size: 12px; font-weight: 600; color: var(--muted); margin-top: 2px; }
+.qi.st-0 .n { background: var(--gold); color: var(--gold-ink); border-color: var(--gold); }
+.qi.st-1 .n { border-color: var(--violet); color: var(--violet); background: var(--violet-soft); }
+.qi.st-2 .n { background: var(--teal); color: #06231a; border-color: var(--teal); }
+.qi.st-3 .n { color: var(--gold); border-color: rgba(243,176,79,.4); }
+.qi.st-4 { opacity: .5; }
+.qi.st-0 .s { color: var(--gold); } .qi.st-1 .s { color: var(--violet); } .qi.st-2 .s { color: var(--teal); }
+.qi .p { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+
+.detail { overflow-y: auto; padding: 24px 28px; display: flex; flex-direction: column; gap: 16px; scrollbar-width: thin; scrollbar-color: var(--line) transparent; min-width: 0; }
+.dhead { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.tag { font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; padding: 3px 9px; border-radius: 6px; background: var(--card-2); color: var(--muted); }
+.tag.story-tag { background: rgba(110,165,239,.14); color: #8fbaf5; }
+.state { font-size: 12px; font-weight: 700; padding: 3px 10px; border-radius: 999px; }
+.state.st-0 { background: var(--gold-soft); color: var(--gold); } .state.st-1 { background: var(--violet-soft); color: var(--violet); }
+.state.st-2 { background: var(--teal-soft); color: var(--teal); } .state.st-3 { background: var(--card-2); color: var(--muted); }
+.state.st-4 { background: var(--card-2); color: var(--faint); }
+.detail h2 { margin: 0; font: 600 24px/1.2 var(--font-display); text-wrap: balance; }
+.quote { margin: 0; padding: 14px 18px; border-radius: 14px; background: var(--card); border: 1px solid var(--line); white-space: pre-line; color: #d7daf0; line-height: 1.6; max-width: 66ch; }
+.quote b { display: block; color: var(--gold); font-size: 12px; margin-bottom: 4px; }
+.goal { display: grid; grid-template-columns: auto minmax(0,1fr); gap: 12px; padding: 14px 16px; border-radius: 14px; border: 1px dashed rgba(243,176,79,.45); background: rgba(243,176,79,.05); max-width: 66ch; }
+.goal svg { color: var(--gold); margin-top: 2px; }
+.goal .k { color: var(--gold); font-size: 11px; text-transform: uppercase; letter-spacing: .08em; font-weight: 700; }
+.goal p { margin: 3px 0 0; white-space: pre-line; }
+.prog { display: grid; gap: 7px; max-width: 66ch; }
+.prog .row { display: flex; justify-content: space-between; font-weight: 700; font-size: 13px; }
+.prog .row span:last-child { font-variant-numeric: tabular-nums; color: var(--violet); }
+.bar { height: 10px; border-radius: 5px; background: var(--card-2); overflow: hidden; }
+.bar i { display: block; height: 100%; border-radius: 5px; background: linear-gradient(90deg, var(--violet), #c7b6ff); transition: width .5s ease; }
+.bar.full i { background: linear-gradient(90deg, var(--teal), #8ff0d2); }
+.rewards { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.rewards .k { color: var(--faint); font-size: 11px; text-transform: uppercase; letter-spacing: .08em; font-weight: 700; margin-right: 4px; }
+.rw { display: inline-flex; gap: 7px; align-items: center; padding: 7px 12px; border-radius: 10px; background: var(--card); border: 1px solid var(--line); font-weight: 700; }
+.rw em { font-style: normal; color: var(--gold); }
+.actions { margin-top: auto; display: flex; gap: 10px; align-items: center; padding-top: 6px; flex-wrap: wrap; }
+.btn { border: 0; border-radius: 12px; padding: 12px 22px; font-weight: 800; font-size: 14px; }
+.btn.take { background: var(--gold); color: var(--gold-ink); }
+.btn.done { background: var(--teal); color: #06231a; }
+.btn:hover { filter: brightness(1.08); }
+.btn.ghost { background: var(--card); border: 1px solid var(--line); color: var(--muted); }
+.note { color: var(--muted); font-size: 13px; }
+
+.toast { position: absolute; left: 50%; bottom: 22px; transform: translate(-50%, 20px); opacity: 0; padding: 11px 18px; border-radius: 12px; background: var(--card-2); border: 1px solid var(--line); font-weight: 700; transition: .25s; pointer-events: none; z-index: 5; }
+.toast.on { opacity: 1; transform: translate(-50%, 0); }
+.toast.ok { border-color: var(--teal); color: var(--teal); }
+.toast.bad { border-color: var(--red); color: var(--red); }
+</style>
+
+<div class="demo" id="demo" hidden>
+  <span>Пример:</span>
+  <button type="button" id="dm-jer" aria-pressed="true">Джереми (спавн)</button>
+  <button type="button" id="dm-mic" aria-pressed="false">Майкл</button>
+</div>
+
+<div class="panel" id="panel" role="dialog" aria-labelledby="npc-name">
+  <aside class="npc">
+    <div class="avatar"><span id="npc-letter">Д</span><div class="mark" id="npc-mark" hidden>!</div></div>
+    <div>
+      <h1 id="npc-name">Джереми</h1>
+    </div>
+    <div class="role" id="npc-role">Обучение новичков</div>
+    <div class="where"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s7-6.2 7-12a7 7 0 1 0-14 0c0 5.8 7 12 7 12z"/><circle cx="12" cy="10" r="2.5"/></svg><span id="npc-where">Лос-Сантос, вокзал</span></div>
+    <div class="story">
+      <div class="k">Сюжетная линия</div>
+      <div class="v" id="story-v">2 <small>из 6 выполнено</small></div>
+      <div class="segs" id="segs"></div>
+      <div class="hint" id="story-hint">Следующий шаг выдаёт этот персонаж</div>
+    </div>
+  </aside>
+
+  <section class="main">
+    <div class="top" role="tablist">
+      <button class="tab" role="tab" id="tab-talk" aria-selected="true" type="button">Разговор</button>
+      <button class="tab" role="tab" id="tab-q" aria-selected="false" type="button">Задания <span class="badge" id="q-badge" hidden>1</span></button>
+      <button class="x" id="close" type="button">Уйти <kbd>Esc</kbd></button>
+    </div>
+
+    <div class="talk" id="view-talk">
+      <div class="log" id="log" aria-live="polite"></div>
+      <div class="asks">
+        <div class="k">Спросить</div>
+        <div class="qgrid" id="asks"></div>
+      </div>
+    </div>
+
+    <div class="quests" id="view-q" hidden>
+      <div class="chain" id="chain"></div>
+      <div class="detail" id="detail"></div>
+    </div>
+  </section>
+
+  <div class="toast" id="toast"></div>
+</div>
+
+<script>
+(function () {
+  'use strict';
+  var W = 1120, H = 620;
+  var $ = function (id) { return document.getElementById(id); };
+  var inGame = !!(window.cef && typeof window.cef.SendMessage === 'function');
+
+  var S = { npc: null, quests: [], asks: [], sel: -1, tab: 'talk', typing: null };
+
+  /* ---------- helpers ---------- */
+  function fit() {
+    var k = Math.min((innerWidth - 24) / W, (innerHeight - 24) / H, 1.25);
+    $('panel').style.transform = 'translate(-50%, -50%) scale(' + Math.max(k, .2) + ')';
+  }
+  // SA-MP text: strip {RRGGBB}, control chars, AZ -> NF
+  function clean(s) {
+    return String(s || '').replace(/\{[0-9a-fA-F]{6}\}/g, '').replace(/[\x00-\x08\x0b-\x1f]/g, ' ')
+      .replace(/\bAZ\b/g, 'NF').replace(/[ \t]+\n/g, '\n').trim();
+  }
+  function esc(s) { return String(s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
+  function parseName(raw) {
+    var tag = (String(raw).match(/\[([^\]]+)\]/) || [])[1] || '';
+    return { title: clean(String(raw).replace(/\[[^\]]+\]/g, '')), tag: tag };
+  }
+  function parseText(raw) {
+    var s = String(raw || ''), cut = s.indexOf('{DA9815}');
+    var story = cut >= 0 ? s.slice(0, cut) : '', rest = cut >= 0 ? s.slice(cut) : s;
+    var m = rest.search(/Награда за выпол[а-я]*:?/i);
+    var goal = m >= 0 ? rest.slice(0, m) : rest, reward = m >= 0 ? rest.slice(m).replace(/^Награда за выпол[а-я]*:?/i, '') : '';
+    goal = clean(goal).replace(/^Для выполнения задания необходимо\s*/i, '');
+    goal = goal.charAt(0).toUpperCase() + goal.slice(1);
+    return { story: clean(story), goal: goal, reward: clean(reward).replace(/\n/g, ' ') };
+  }
+  function rewardChips(text) {
+    var parts = text.split(/\s*(?:,|\sи\s)\s*/).map(function (p) { return p.replace(/[.!]+$/, '').trim(); }).filter(Boolean);
+    return parts.map(function (p) {
+      var m = p.match(/^([\d.\s]+)\s*(.*)$/);
+      return m ? '<span class="rw"><em>' + esc(m[1].trim()) + '</em>' + esc(m[2].replace(/^ехр$|^exp$/i, 'EXP')) + '</span>' : '<span class="rw">' + esc(p) + '</span>';
+    }).join('');
+  }
+  var ST = ['Доступно', 'В процессе', 'Можно сдать', 'Выполнено', 'Закрыто'];
+  var MARK = ['!', '…', '?', '✓', '–'];
+
+  function send(msg) { if (inGame) window.cef.SendMessage(msg, 2); else demo(msg); }
+  function toast(text, ok) {
+    var t = $('toast'); t.textContent = text; t.className = 'toast on ' + (ok ? 'ok' : 'bad');
+    clearTimeout(toast.h); toast.h = setTimeout(function () { t.className = 'toast'; }, 2600);
+  }
+
+  /* ---------- talk ---------- */
+  function addMsg(who, text, typed) {
+    var d = document.createElement('div');
+    if (who === 'me') { d.className = 'msg me'; d.textContent = text; $('log').appendChild(d); scrollLog(); return; }
+    d.className = 'msg npc-say';
+    var b = document.createElement('b'); b.textContent = S.npc ? S.npc.name : ''; d.appendChild(b);
+    var span = document.createElement('span'); d.appendChild(span); $('log').appendChild(d);
+    text = clean(text);
+    if (!typed || matchMedia('(prefers-reduced-motion: reduce)').matches) { span.textContent = text; scrollLog(); return; }
+    if (S.typing) { S.typing.finish(); }
+    var i = 0; span.className = 'typing';
+    var job = { finish: function () { clearInterval(job.h); span.textContent = text; span.className = ''; S.typing = null; scrollLog(); } };
+    job.h = setInterval(function () { i += 2; span.textContent = text.slice(0, i); scrollLog(); if (i >= text.length) job.finish(); }, 16);
+    S.typing = job;
+  }
+  function scrollLog() { var l = $('log'); l.scrollTop = l.scrollHeight; }
+  function renderAsks() {
+    var html = S.asks.map(function (q, i) { return '<button type="button" class="ask" data-ask="' + i + '">' + esc(clean(q)) + '</button>'; }).join('');
+    if (S.quests.length) html += '<button type="button" class="ask go-quests" data-goq="1">Какие у тебя есть задания?</button>';
+    $('asks').innerHTML = html;
+  }
+  $('asks').addEventListener('click', function (e) {
+    var b = e.target.closest('button'); if (!b) return;
+    if (b.dataset.goq) { setTab('q'); return; }
+    var i = +b.dataset.ask; b.classList.add('used');
+    addMsg('me', clean(S.asks[i]));
+    send('npc.ask|' + i);
+  });
+
+  /* ---------- quests ---------- */
+  function counts() {
+    var c = { take: 0, hand: 0, done: 0, go: 0 };
+    S.quests.forEach(function (q) { if (q.st === 0) c.take++; if (q.st === 2) c.hand++; if (q.st === 3) c.done++; if (q.st === 1) c.go++; });
+    return c;
+  }
+  function renderSide() {
+    var c = counts(), story = S.quests.filter(function (q) { return /Сюжет/.test(q.name); });
+    var mark = $('npc-mark');
+    mark.hidden = !(c.take || c.hand); mark.textContent = c.hand ? '?' : '!'; mark.className = 'mark' + (c.hand ? ' q' : '');
+    var badge = $('q-badge'); badge.hidden = !(c.take || c.hand); badge.textContent = c.hand || c.take; badge.className = 'badge' + (c.hand ? ' q' : '');
+    var sd = story.filter(function (q) { return q.st === 3; }).length;
+    $('story-v').innerHTML = sd + ' <small>из ' + story.length + ' выполнено</small>';
+    $('segs').innerHTML = story.map(function (q) { return '<i class="' + (q.st === 3 ? 'done' : (q.st === 1 || q.st === 2) ? 'go' : '') + '"></i>'; }).join('');
+    $('story-hint').textContent = c.hand ? 'Есть задание, которое можно сдать' : c.take ? 'Есть новое задание' : c.go ? 'Задание в процессе' : (story.length && sd === story.length ? 'Все задания этого персонажа выполнены' : 'Новых заданий пока нет');
+  }
+  function renderChain() {
+    $('chain').innerHTML = S.quests.map(function (q, i) {
+      var n = parseName(q.name), right = q.st === 1 ? '<span class="p">' + q.prog + '/' + q.need + '</span>' : '';
+      return '<button type="button" class="qi st-' + q.st + '" data-i="' + i + '" aria-current="' + (i === S.sel) + '">' +
+        '<span class="n">' + (q.st === 3 ? '✓' : (i + 1)) + '</span><span class="t">' + esc(n.title) + '<span class="s">' + ST[q.st] + '</span></span>' + right + '</button>';
+    }).join('');
+  }
+  function renderDetail() {
+    var q = S.quests[S.sel];
+    if (!q) { $('detail').innerHTML = '<p class="note">У этого персонажа нет заданий.</p>'; return; }
+    var n = parseName(q.name), t = parseText(q.text), act = '';
+    if (q.st === 0) act = '<button type="button" class="btn take" data-act="take">Взять задание</button><span class="note">Задание появится в /quest</span>';
+    else if (q.st === 1) act = '<button type="button" class="btn ghost" disabled>Задание выполняется</button><span class="note">Вернитесь сюда, когда закончите</span>';
+    else if (q.st === 2) act = '<button type="button" class="btn done" data-act="done">Сдать и получить награду</button>';
+    else if (q.st === 3) act = '<span class="note">Вы уже выполнили это задание.</span>';
+    else {
+      var prev = S.quests[S.sel - 1];
+      act = '<span class="note">' + esc(q.lock || (prev ? 'Сначала выполните «' + parseName(prev.name).title + '».' : 'Сначала выполните предыдущее задание.')) + '</span>';
+    }
+    var prog = '';
+    if (q.st === 1 || q.st === 2) {
+      var pct = Math.max(0, Math.min(100, Math.round(q.prog / Math.max(q.need, 1) * 100)));
+      prog = '<div class="prog"><div class="row"><span>Прогресс</span><span>' + q.prog + ' / ' + q.need + '</span></div><div class="bar' + (pct >= 100 ? ' full' : '') + '"><i style="width:' + pct + '%"></i></div></div>';
+    }
+    $('detail').innerHTML =
+      '<div class="dhead">' + (n.tag ? '<span class="tag' + (/Сюжет/.test(n.tag) ? ' story-tag' : '') + '">' + esc(n.tag) + '</span>' : '') +
+      '<span class="state st-' + q.st + '">' + MARK[q.st] + ' ' + ST[q.st] + '</span></div>' +
+      '<h2>' + esc(n.title) + '</h2>' +
+      (t.story ? '<p class="quote"><b>' + esc(S.npc.name) + ':</b>' + esc(t.story) + '</p>' : '') +
+      '<div class="goal"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1.5" fill="currentColor"/></svg><div><div class="k">Что сделать</div><p>' + esc(t.goal) + '</p></div></div>' +
+      prog +
+      (t.reward ? '<div class="rewards"><span class="k">Награда</span>' + rewardChips(t.reward) + '</div>' : '') +
+      '<div class="actions">' + act + '</div>';
+  }
+  $('chain').addEventListener('click', function (e) { var b = e.target.closest('.qi'); if (!b) return; S.sel = +b.dataset.i; renderChain(); renderDetail(); });
+  $('detail').addEventListener('click', function (e) {
+    var b = e.target.closest('[data-act]'); if (!b) return; var q = S.quests[S.sel];
+    b.disabled = true;
+    send('npc.' + b.dataset.act + '|' + q.id);
+  });
+  function pickDefault() {
+    var order = [2, 0, 1];
+    for (var o = 0; o < order.length; o++) for (var i = 0; i < S.quests.length; i++) if (S.quests[i].st === order[o]) return i;
+    return S.quests.length ? 0 : -1;
+  }
+
+  /* ---------- tabs / close ---------- */
+  function setTab(t) {
+    S.tab = t; $('tab-talk').setAttribute('aria-selected', t === 'talk'); $('tab-q').setAttribute('aria-selected', t === 'q');
+    $('view-talk').hidden = t !== 'talk'; $('view-q').hidden = t !== 'q';
+  }
+  $('tab-talk').onclick = function () { setTab('talk'); };
+  $('tab-q').onclick = function () { setTab('q'); };
+  $('close').onclick = function () { send('npc.close'); };
+  addEventListener('keydown', function (e) { if (e.key === 'Escape') send('npc.close'); });
+
+  /* ---------- API for the server ---------- */
+  window.npc = {
+    // d = { npc:{name, role, where}, asks:[...], quests:[{id, name, text, st, prog, need, lock}], greet, tab }
+    load: function (d) {
+      var keep = S.npc && d.npc && S.npc.name === d.npc.name;
+      S.npc = d.npc || { name: '' }; S.asks = d.asks || []; S.quests = d.quests || [];
+      $('npc-name').textContent = S.npc.name; $('npc-letter').textContent = (S.npc.name || '?').charAt(0);
+      $('npc-role').textContent = S.npc.role || ''; $('npc-role').hidden = !S.npc.role;
+      $('npc-where').textContent = S.npc.where || ''; $('npc-where').parentNode.hidden = !S.npc.where;
+      if (!keep) { $('log').innerHTML = ''; if (d.greet) addMsg('npc', d.greet, true); S.sel = pickDefault(); setTab(d.tab || 'talk'); }
+      else if (S.sel >= S.quests.length) S.sel = pickDefault();
+      renderAsks(); renderSide(); renderChain(); renderDetail();
+    },
+    say: function (text) { addMsg('npc', text, true); },
+    toast: function (text, ok) { toast(clean(text), !!ok); renderDetail(); }
+  };
+
+  addEventListener('resize', fit); fit();
+
+  /* ---------- preview without the game ---------- */
+  var DEMO = {
+    jer: {
+      npc: { name: 'Джереми', role: 'Обучение новичков', where: 'Лос-Сантос, вокзал Юнити' },
+      greet: 'Привет! Только приехал? Спрашивай, если что-то непонятно, а за работой загляни во вкладку заданий.',
+      asks: ['Что ты тут делаешь?', 'Куда ты сейчас направляешься?', 'Как найти автошколу?', 'Что делать, если нет паспорта?', 'Сложно ли тут получить права?', 'Сколько стоит номер в отеле?', 'Где взять телефон?', 'У меня нет мед. карты, где её получить?'],
+      answers: ['Приехал я с другого города на заработки, вот и жду тут автобус.\nКстати, где-то сейчас он должен подъехать. Если лень ждать, там велики на прокат стоят!', 'Говорили, на ферме можно подзаработать, а можно и карьеру сделать. Думаю, первое время там, а потом на права, паспорт и тому подобное.', 'По-моему, тебе должны были выдать GPS, вот его и советую использовать. Считай, благодаря ему тут только можно освоиться.', 'Не беда, в мэрии можно получить его бесплатно. Но учти, что во второй раз его выдавать не будут.', 'Я вот когда получал, сдал со второго раза. Платить за сдачу не надо. Советую подготовить теорию, она там играет важную роль!', 'По всему штату куча отелей, я, например, с первого дня поселился. Недорого, всего 5 000.', 'Тут много где его можно купить, например через дорогу есть магазин.', 'Думаю, в больничке, если сейчас там есть доктора. Мед. карта понадобится при поступлении в армию.'],
+      quests: [
+        { id: 0, st: 3, prog: 2, need: 2, name: 'Сделать паспорт {6DA5EF}[Сюжет]{FFFFFF}', text: "{FFFFFF}Ейй привет братишка, ты меня наверно не знаешь, давай я представлюсь.\nЯ сотрудник компании: 'Путь к успеху', и я буду первым кто поможет тебе\nизменить свою жизнь в лучшую сторону!\nИщи автобус или мопед и направляйся в мэрию чтобы сделать паспорт!\n\n{DA9815}Для выполнения задания необходимо добраться к мэрии и сделать паспорт\nзатем вернуться обратно для получения награды!\n\nНаграда за выполение:\n3 AZ и 30 ехр" },
+        { id: 1, st: 3, prog: 30, need: 30, name: 'Лучшая работа {6DA5EF}[Сюжет]{FFFFFF}', text: '{FFFFFF}Снова здравствуй! У меня знакомый есть, ему нужна рабочая сила на ферме, а тебе как-раз\nпервый заработок. Отправляйся туда и поработай не много.\n\n{DA9815}Для выполнения задания необходимо устроиться начинающим фермером и\nперенести 30 стогов сена на склад.\nПосле переодеться, забрать зарплату и вернуться обратно для получения награды!\n\nНаграда за выполение:\n2 AZ и 50ехр' },
+        { id: 2, st: 1, prog: 12, need: 20, name: 'Нужно разгрузить вагоны! {6DA5EF}[Сюжет]{FFFFFF}', text: '{FFFFFF}Недалеко от сюда, привезли вагоны с грузом, нужно их разгрузить\nпотому что на складе нет продуктов для развозки по магазинам!\nЗаймись этим, за-одно не много заработаешь.\n\n{DA9815}Для выполнения задания необходимо устроиться грузчиком и\nперенести 20 предметов на склад Лос Сантоса.\nПосле переодеться, забрать зарплату и вернуться обратно для получения награды!\n\nНаграда за выполение:\n5 AZ и 60ехр' },
+        { id: 3, st: 0, prog: 0, need: 2, name: 'Время что-то получить {6DA5EF}[Сюжет]{FFFFFF}', text: '{FFFFFF}Эх, вот я стою и думаю, ты же вроде умный человек, в ПДД разбираешься, почему бы\nтебе не получить вод. удостоверение? Короче, вот что я тебе скажу, езжай в\nавтошколу, сдай там теорию и практику, тогда и поговорим.\n\n{DA9815}Для выполнения задания необходимо приехать в автошколу и получить права, сдав при этом все экзамены.\nПосле вернуться обратно для получения награды!\n\nНаграда за выполение:\n6 AZ и 60ехр' },
+        { id: 4, st: 4, prog: 0, need: 15, lock: 'Сначала выполните «Время что-то получить».', name: 'Хватит сложной работы! {6DA5EF}[Сюжет]{FFFFFF}', text: '{FFFFFF}Дружище, слушай что я придумал! Короче, у меня в одной из\nфирм по развозке пиццы есть знакомый, он сможет помочь тебе туда устроиться.\nГони в фирму Лос Сантоса, отработай и доложи мне ситуацию!\n\n{DA9815}Для выполнения задания необходимо приехать на фирму по развозке пиццы, устроиться туда и развезти 15 заказов.\nПосле вернуться обратно для получения награды!\n\nНаграда за выполение:\n4 AZ и 100ехр' },
+        { id: 5, st: 4, prog: 0, need: 1, lock: 'Сначала выполните «Хватит сложной работы!».', name: 'Пора прощаться {6DA5EF}[Сюжет]{FFFFFF}', text: '{FFFFFF}Эх, к сожалению я с тобой больше не могу работать.\nНаправляйся к Майклу у него на тебя планы. Будь осторожен!\n\n{DA9815}Для выполнения задания необходимо приехать к Майклу и познакомиться с ним.\nТеперь он будет давать вам задания!\n\nНаграда за выполение: 100 AZ' }
+      ]
+    },
+    mic: {
+      npc: { name: 'Майкл', role: 'Квестовый персонаж', where: 'Монтгомери, Red County' },
+      greet: 'Вот ты где. Работы полно, выбирай.',
+      asks: ['Как дела?'], answers: ['Мне некогда!'],
+      quests: [
+        { id: 6, st: 2, prog: 25, need: 25, name: 'Трудные будни {6DA5EF}[Сюжет]{FFFFFF}', text: '{FFFFFF}Скажу прямо, гони на завод, и поработай не много.\nГоворят там сейчас не плохо платят, так-что это пойдет тебе на пользу.\n\n{DA9815}Для выполнения задания необходимо приехать на завод и сделать 25 материалов.\nПосле окончания работы вернуться обратно к Майклу за наградой!\n\nНаграда за выполение:\n 3 AZ и 100ехр' },
+        { id: 7, st: 4, prog: 0, need: 1, lock: 'Сначала выполните «Трудные будни».', name: 'Кто ты без телефона? {6DA5EF}[Сюжет]{FFFFFF}', text: '{FFFFFF}Слушай меня дорогой, а не пора ли тебе купить телефон? или он у тебя уже есть?\nВ общем мне все равно, если нету езжай в магазин 24/7 и купи нормальный\nтелефон, он тебе в любом случае пригодится!\n\n{DA9815}Для выполнения задания необходимо приехать в любой магазин 24/7 и купить телефон\nв разделе техника. После вернуться обратно к Майклу за наградой!\n\nНаграда за выполение:\n 6 AZ и 15ехр' },
+        { id: 8, st: 4, prog: 0, need: 1, lock: 'Сначала выполните «Кто ты без телефона?».', name: 'Че ты как бомж? {6DA5EF}[Сюжет]{FFFFFF}', text: '{FFFFFF}Дружище, мне кажется что ты с такими шмотками далеко не пройдешь.\nЕзжай в любой магазин одежды, и прикупи что-нибудь получше этого!\nЗатем возращайся обратно за наградой.\n\n{DA9815}Для выполнения задания необходимо приехать в любой магазин одежды\nи купить новый скин. После вернуться обратно к Майклу за наградой!\n\nНаграда за выполение:\n 2 AZ и 15ехр' },
+        { id: 9, st: 4, prog: 0, need: 1, lock: 'Сначала выполните «Че ты как бомж?».', name: 'Человек с картой! {6DA5EF}[Сюжет]{FFFFFF}', text: '{FFFFFF}Эх, теперь тебе смогут сделать банкоскую карту, так-как она тебе очень понадобится!\nЕзжай в Банк Las-Venturas, и займись этим делом.\nВнимательно заполняй документы!\n\n{DA9815}Для выполнения задания необходимо приехать в банковское отделение Las-Venturas\nи зарегистрировать на себя банк. карту, информацию о нее можно найти в /help.\nПосле вернуться обратно к Майклу за наградой!\n\nНаграда за выполение:\n7 AZ и 30ехр' },
+        { id: 10, st: 4, prog: 0, need: 99, lock: 'Сначала выполните «Человек с картой!».', name: 'Уроки самообороны!{6DA5EF}[Сюжет]{FFFFFF}', text: '{FFFFFF}Ой дружище, как видишь мы тебе не плохо помогли устроиться тут.\nНо беда может наступить уже скоро, тебе хоть драться научиться надо!\nЕзжай в спортзал и немного потренируйся. \n\n{DA9815}Для выполнения задания необходимо приехать в спортзал ЛС, переодеться и ударить грушу 100 раз!\nПосле вернуться обратно к Майклу за наградой!\n\nНаграда за выполение:\n8 AZ и 100ехр' },
+        { id: 11, st: 4, prog: 0, need: 30, lock: 'Сначала выполните «Уроки самообороны!».', name: 'Пора пострелять{6DA5EF}[Сюжет]{FFFFFF}', text: '{FFFFFF}Теперь ты знаешь где можно изучить стили боя, но это не все! На борьбе тоже далеко не уйдешь\nесли вдруг тебе попадется бандит с оружием, что ты делать будешь?\nЕзжай в тир и научись стрелять!\n\n{DA9815}Для выполнения задания необходимо приехать в Тир ЛС и постаратся поразить 30 целей.\nПосле вернуться обратно к Майклу за наградой!\n\nНаграда за выполение:\n9 AZ и 60ехр' }
+      ]
+    }
+  };
+  var cur = 'jer';
+  function demoLoad(k) {
+    cur = k; S.npc = null;
+    $('dm-jer').setAttribute('aria-pressed', k === 'jer'); $('dm-mic').setAttribute('aria-pressed', k === 'mic');
+    window.npc.load(DEMO[k]);
+  }
+  function demo(msg) {
+    var p = msg.split('|'), d = DEMO[cur];
+    if (p[0] === 'npc.ask') setTimeout(function () { window.npc.say(d.answers[+p[1]] || '…'); }, 250);
+    else if (p[0] === 'npc.close') toast('В игре окно закроется', true);
+    else if (p[0] === 'npc.take' || p[0] === 'npc.done') {
+      var id = +p[1], list = d.quests, i = list.findIndex(function (q) { return q.id === id; });
+      if (p[0] === 'npc.take') { list[i].st = 1; list[i].prog = 0; window.npc.load(d); window.npc.toast('Задание принято', 1); }
+      else { list[i].st = 3; if (list[i + 1] && list[i + 1].st === 4) list[i + 1].st = 0; window.npc.load(d); window.npc.toast('Награда получена', 1); }
+    }
+  }
+  if (inGame) { send('npc.ready'); }
+  else {
+    document.body.classList.add('preview'); $('demo').hidden = false;
+    $('dm-jer').onclick = function () { demoLoad('jer'); };
+    $('dm-mic').onclick = function () { demoLoad('mic'); };
+    demoLoad('jer');
+  }
+})();
+</script>
+
+</html>
